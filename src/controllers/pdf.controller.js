@@ -47,12 +47,24 @@ const uploadPdf = asyncHandler (async (req, res) => {
     throw new ApiError(400, "Failed to upload Pdf to cloudinary")
   }
 
+  // If fields were sent in the upload request, try to parse them and store
+  let incomingFields = [];
+  if (req.body && req.body.fields) {
+    try {
+      const parsed = typeof req.body.fields === 'string' ? JSON.parse(req.body.fields) : req.body.fields;
+      if (Array.isArray(parsed)) incomingFields = parsed;
+    } catch (err) {
+      // ignore parse errors and store empty fields
+      incomingFields = [];
+    }
+  }
+
   const pdf = await Pdf.create({
     name: req.file.filename,
     pdfUrl: pdfFile.url,
     pageCount,
     publicId: pdfFile.publicId,
-    fields: []
+    fields: incomingFields
   })
 
   if(!pdf) {
@@ -87,69 +99,36 @@ const getPdfById = asyncHandler (async (req, res) => {
   .json(new ApiResponse(200, pdf, "PDF fetched successfully"));
 });
 
-const updatePdf = asyncHandler (async (req, res) => {
+const updatePdf = asyncHandler(async (req, res) => {
   const { pdfId } = req.params;
   const { fields } = req.body;
 
+  // Validate incoming fields
+  if (!Array.isArray(fields)) {
+    throw new ApiError(400, "Fields data is required and should be an array");
+  }
+
+  // Find PDF by ID
   const pdf = await Pdf.findById(pdfId);
   if (!pdf) {
     throw new ApiError(404, "PDF not found");
   }
 
-  // Validate fields
-  if (!Array.isArray(fields) || fields.length === 0) {
-    throw new ApiError(400, "Fields data is required and should be an array");
-  }
+  // Replace entire fields array
+  pdf.fields = fields;
 
-  // // Update fields dynamically
-  // fields.forEach((newField) => {
-  //   if (newField._id) {
-  //     // Updating an existing field
-  //     const existingField = pdf.fields.find(
-  //       (field) => field._id.toString() === newField._id
-  //     );
+  // Mark modified so Mongoose detects the update to nested array
+  pdf.markModified("fields");
 
-  //     if (existingField) {
-  //       existingField.position = newField.position ?? existingField.position;
-  //       existingField.width = newField.width ?? existingField.width;
-  //       existingField.height = newField.height ?? existingField.height;
-  //       existingField.label = newField.label ?? existingField.label;
-  //       existingField.value = newField.value ?? existingField.value; // Allow empty values
-  //       existingField.options = newField.options ?? existingField.options;
-  //     }
-  //   } else {
-  //     // Adding a new field
-  //     pdf.fields.push(newField);
-  //   }
-  // });
-
-  // Map over existing fields and update them
-  pdf.fields = pdf.fields.map((field) => {
-    const updatedField = fields.find((newField) => newField._id === field._id.toString());
-
-    return updatedField
-      ? {
-          ...field.toObject(), // Convert Mongoose object to plain object
-          position: updatedField.position ?? field.position,
-          width: updatedField.width ?? field.width,
-          height: updatedField.height ?? field.height,
-          label: updatedField.label ?? field.label,
-          value: updatedField.value ?? field.value,
-          options: updatedField.options ?? field.options,
-        }
-      : field;
-  });
-
-  // Add new fields (if they don't have an _id)
-  const newFields = fields.filter((newField) => !newField._id);
-  pdf.fields.push(...newFields);
-
+  // Save changes
   await pdf.save();
 
+  // Optionally return updated pdf, or just the updated fields
   return res
-  .status(200)
-  .json(new ApiResponse(200, pdf, "Pdf updated successfully"))
+    .status(200)
+    .json(new ApiResponse(200, pdf, "PDF updated successfully"));
 });
+
 
 const downloadPdf = asyncHandler (async (req, res) => {
   const { pdfId } = req.params;
