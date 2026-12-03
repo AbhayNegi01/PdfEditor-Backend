@@ -1,33 +1,62 @@
 import multer from "multer";
-import { Pdf } from "../models/pdf.model.js";
+import os from "os";
+import path from "path";
+import crypto from "crypto";
+import fs from "fs-extra";
+import ApiError from "../utils/ApiError.js";
+import { env } from "../config/env.js";
+import { toSafeAsciiFilename } from "../utils/fileValidation.js";
 
-const generateUniqueName = async (originalName) => {
-  let baseName = originalName.replace(/\.pdf$/, ""); // Remove ".pdf"
-  let extension = ".pdf";
-  let newName = baseName;
-  let counter = 1;
-
-  while (await Pdf.findOne({ name: newName + extension })) {
-    newName = `${baseName}(${counter})`; // Windows-style naming
-    counter++;
-  }
-
-  return newName + extension;
-};
+const TEMP_DIR = path.join(os.tmpdir(), "pdfease-uploads");
+fs.ensureDirSync(TEMP_DIR);
 
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
-    cb(null, "./public/temp")
+    fs.ensureDir(TEMP_DIR)
+      .then(() => cb(null, TEMP_DIR))
+      .catch((err) => cb(err));
   },
-  filename: async function (req, file, cb) {
-    // cb(null, file.originalname)
-    try {
-      const uniqueFilename = await generateUniqueName(file.originalname);
-      cb(null, uniqueFilename);
-    } catch (error) {
-      cb(error, null);
-    }
-  }
+  filename: function (req, file, cb) {
+    const safeName = toSafeAsciiFilename(file.originalname, ".bin");
+    const uniquePrefix = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}`;
+    cb(null, `${uniquePrefix}-${safeName}`);
+  },
 });
 
-export const upload = multer({ storage });
+const pdfFileFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  const allowedMimes = ["application/pdf", "application/x-pdf", "application/octet-stream"];
+  if (ext !== ".pdf" && !allowedMimes.includes(file.mimetype)) {
+    return cb(new ApiError(400, "Only PDF files (.pdf) are allowed"));
+  }
+  cb(null, true);
+};
+
+const imageFileFilter = (req, file, cb) => {
+  const allowedMimes = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
+  if (!allowedMimes.includes(file.mimetype)) {
+    return cb(new ApiError(400, "Only PNG, JPEG, and WebP images are allowed"));
+  }
+  cb(null, true);
+};
+
+export const uploadPdfMiddleware = multer({
+  storage,
+  fileFilter: pdfFileFilter,
+  limits: {
+    fileSize: env.maxPdfSizeBytes,
+    files: 10,
+  },
+});
+
+export const uploadImageMiddleware = multer({
+  storage,
+  fileFilter: imageFileFilter,
+  limits: {
+    fileSize: env.maxImageSizeBytes,
+    files: 20,
+  },
+});
+
+// Backwards-compatible alias
+export const upload = uploadPdfMiddleware;
